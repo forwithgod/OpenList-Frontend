@@ -1,5 +1,6 @@
 import {
   Badge,
+  Box,
   Button,
   Center,
   Checkbox,
@@ -17,10 +18,15 @@ import {
 } from "@hope-ui/solid"
 import { createSignal, For, Show } from "solid-js"
 import { useT, useFetch } from "~/hooks"
-import { PEmptyResp } from "~/types"
+import { CopyTaskStatus, PEmptyResp } from "~/types"
 import { handleResp, notify, r } from "~/utils"
 import { TaskAttribute, TaskLocalSetter, TasksProps } from "./Tasks"
 import { me } from "~/store"
+import {
+  copyStageColor,
+  copyStageKey,
+  getCopyTaskProgress,
+} from "./copyMonitorUtils"
 
 enum TaskStateEnum {
   Pending,
@@ -114,9 +120,232 @@ const getTimeStr = (millisecond: number) => {
   return `${toTimeNumber(hour)}:${toTimeNumber(min)}:${toTimeNumber(sec)}`
 }
 
-export const Task = (props: TaskAttribute & TasksProps & TaskLocalSetter) => {
+const copyShowRetry = (status: CopyTaskStatus) =>
+  (status.retry ?? 0) > 0 ||
+  ((status.max_retry ?? 0) > 0 &&
+    ["failed", "failing", "errored", "waiting_retry", "before_retry"].includes(
+      status.stage,
+    ))
+
+const copyRetryText = (
+  t: (key: string, params?: any) => string,
+  status: CopyTaskStatus,
+) => {
+  const retry = status.retry ?? 0
+  const max = status.max_retry ?? 0
+  return max > 0
+    ? t("tasks.copy_monitor.task.retry", { retry, max })
+    : t("tasks.copy_monitor.task.retry_short", { retry })
+}
+
+const CopyRowProgress = (props: {
+  status: CopyTaskStatus
+  fallback: number
+}) => {
+  const t = useT()
+  const seg = () => getCopyTaskProgress(props.status, props.fallback)
+  return (
+    <VStack spacing="$0_5" w="$full" alignItems="stretch">
+      <Show
+        when={seg().twoStage}
+        fallback={
+          <Progress
+            w="$full"
+            trackColor="$info3"
+            rounded="$full"
+            size="xs"
+            value={seg().progress}
+            aria-label={t("tasks.copy_monitor.task.phase_hint")}
+          >
+            <ProgressIndicator color="$info8" rounded="$md" />
+          </Progress>
+        }
+      >
+        <HStack spacing="$1" w="$full" alignItems="flex-start">
+          <Box flex="1" minW="0">
+            <Progress
+              w="$full"
+              trackColor="$info3"
+              rounded="$full"
+              size="xs"
+              value={seg().prePercent}
+              aria-label={t("tasks.copy_monitor.task.progress_pre")}
+            >
+              <ProgressIndicator
+                color={props.status.prehash_cached ? "$success8" : "$info8"}
+                rounded="$md"
+              />
+            </Progress>
+            <Text
+              fontSize="9px"
+              color="$neutral10"
+              textAlign="center"
+              css={{ lineHeight: 1.3, whiteSpace: "nowrap" }}
+            >
+              {t("tasks.copy_monitor.task.progress_pre_short")}
+            </Text>
+          </Box>
+          <Box flex="1" minW="0">
+            <Progress
+              w="$full"
+              trackColor="$info3"
+              rounded="$full"
+              size="xs"
+              value={seg().uploadPercent}
+              aria-label={t("tasks.copy_monitor.task.progress_upload")}
+            >
+              <ProgressIndicator color="$warning8" rounded="$md" />
+            </Progress>
+            <Text
+              fontSize="9px"
+              color="$neutral10"
+              textAlign="center"
+              css={{ lineHeight: 1.3, whiteSpace: "nowrap" }}
+            >
+              {t("tasks.copy_monitor.task.progress_upload_short")}
+            </Text>
+          </Box>
+        </HStack>
+      </Show>
+      <Flex
+        w="$full"
+        alignItems="center"
+        flexWrap="wrap"
+        gap="$1"
+        css={{ lineHeight: 1.2 }}
+      >
+        <Text
+          fontSize="10px"
+          fontWeight="$semibold"
+          color="$neutral12"
+          css={{ fontVariantNumeric: "tabular-nums" }}
+        >
+          {seg().progress.toFixed(1)}%
+        </Text>
+        <Badge
+          colorScheme={props.status.prehash_cached ? "success" : "neutral"}
+          css={{
+            fontSize: "9px",
+            px: "4px",
+            py: "0",
+            lineHeight: "14px",
+          }}
+        >
+          {props.status.prehash_cached
+            ? t("tasks.copy_monitor.task.cache_hit")
+            : t("tasks.copy_monitor.task.cache_miss")}
+        </Badge>
+        <Show when={(props.status.total_parts ?? 0) > 0}>
+          <Text
+            fontSize="10px"
+            color="$neutral10"
+            title={t("tasks.copy_monitor.task.upload_parts")}
+            css={{ fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}
+          >
+            {t("tasks.copy_monitor.task.parts_short", {
+              current: props.status.current_part ?? 0,
+              total: props.status.total_parts ?? 0,
+            })}
+          </Text>
+        </Show>
+        <Show when={copyShowRetry(props.status)}>
+          <Text
+            fontSize="10px"
+            color="$warning11"
+            css={{ fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}
+          >
+            {copyRetryText(t, props.status)}
+          </Text>
+        </Show>
+      </Flex>
+    </VStack>
+  )
+}
+
+const CopyDetailProgress = (props: {
+  status: CopyTaskStatus
+  fallback: number
+}) => {
+  const t = useT()
+  const seg = () => getCopyTaskProgress(props.status, props.fallback)
+  return (
+    <VStack spacing="$1" w="$full" minW="0" maxW="520px">
+      <Show
+        when={seg().twoStage}
+        fallback={
+          <Progress
+            w="$full"
+            trackColor="$info3"
+            rounded="$full"
+            size="sm"
+            value={seg().progress}
+            aria-label={t("tasks.copy_monitor.task.phase_hint")}
+          >
+            <ProgressIndicator color="$info8" rounded="$md" />
+          </Progress>
+        }
+      >
+        <HStack spacing="$2" w="$full">
+          <Text
+            fontSize="11px"
+            color="$neutral10"
+            css={{ whiteSpace: "nowrap", width: "112px", flexShrink: 0 }}
+          >
+            {t("tasks.copy_monitor.task.progress_pre")}
+          </Text>
+          <Progress
+            flex="1"
+            minW="0"
+            trackColor="$info3"
+            rounded="$full"
+            size="sm"
+            value={seg().prePercent}
+          >
+            <ProgressIndicator
+              color={props.status.prehash_cached ? "$success8" : "$info8"}
+              rounded="$md"
+            />
+          </Progress>
+        </HStack>
+        <HStack spacing="$2" w="$full">
+          <Text
+            fontSize="11px"
+            color="$neutral10"
+            css={{ whiteSpace: "nowrap", width: "112px", flexShrink: 0 }}
+          >
+            {t("tasks.copy_monitor.task.progress_upload")}
+          </Text>
+          <Progress
+            flex="1"
+            minW="0"
+            trackColor="$info3"
+            rounded="$full"
+            size="sm"
+            value={seg().uploadPercent}
+          >
+            <ProgressIndicator color="$warning8" rounded="$md" />
+          </Progress>
+        </HStack>
+      </Show>
+      <Text
+        fontSize="$xs"
+        color="$neutral10"
+        css={{ fontVariantNumeric: "tabular-nums" }}
+      >
+        {seg().progress.toFixed(1)}%
+      </Text>
+    </VStack>
+  )
+}
+
+export const Task = (
+  props: TaskAttribute &
+    TasksProps &
+    TaskLocalSetter & { copyStatus?: CopyTaskStatus },
+) => {
   const t = useT()
   const operateName = props.done === "undone" ? "cancel" : "delete"
+  const copy = () => (props.type === "copy" ? props.copyStatus : undefined)
   const canRetry =
     props.done === "done" &&
     (props.state === TaskStateEnum.Failed ||
@@ -204,19 +433,46 @@ export const Task = (props: TaskAttribute & TasksProps & TaskLocalSetter) => {
           </Center>
         </Show>
         <Center w={cols[2].w}>
-          <TaskState state={props.state} />
+          <VStack spacing="$1" alignItems="center">
+            <TaskState state={props.state} />
+            <Show when={copy()}>
+              <Badge
+                colorScheme={copyStageColor(copy()!.stage)}
+                title={t(copyStageKey(copy()!.stage))}
+                css={{
+                  maxWidth: "100%",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {t(copyStageKey(copy()!.stage))}
+              </Badge>
+            </Show>
+          </VStack>
         </Center>
-        <Progress
-          w={cols[3].w}
-          trackColor="$info3"
-          rounded="$full"
-          size="sm"
-          value={props.progress}
-          mr="$1"
+        <Show
+          when={copy()}
+          fallback={
+            <Progress
+              w={cols[3].w}
+              trackColor="$info3"
+              rounded="$full"
+              size="sm"
+              value={props.progress}
+              mr="$1"
+            >
+              <ProgressIndicator color="$info8" rounded="$md" />
+              {/* <ProgressLabel /> */}
+            </Progress>
+          }
         >
-          <ProgressIndicator color="$info8" rounded="$md" />
-          {/* <ProgressLabel /> */}
-        </Progress>
+          {(status) => (
+            <Box w={cols[3].w} mr="$1" minW="0">
+              <CopyRowProgress status={status()} fallback={props.progress} />
+            </Box>
+          )}
+        </Show>
         <Center w={cols[1].w}>
           <Text
             size="sm"
@@ -320,6 +576,78 @@ export const Task = (props: TaskAttribute & TasksProps & TaskLocalSetter) => {
                 }}
               </For>
             </Show>
+            <Show when={copy()}>
+              {(status) => (
+                <>
+                  <GridItem
+                    color="$neutral9"
+                    textAlign="right"
+                    css={{ whiteSpace: "nowrap" }}
+                  >
+                    {t(`tasks.copy_monitor.task.stage`)}
+                  </GridItem>
+                  <GridItem>
+                    <Badge colorScheme={copyStageColor(status().stage)}>
+                      {t(copyStageKey(status().stage))}
+                    </Badge>
+                  </GridItem>
+                  <GridItem
+                    color="$neutral9"
+                    textAlign="right"
+                    css={{ whiteSpace: "nowrap" }}
+                  >
+                    {t(`tasks.copy_monitor.task.prehash_cache`)}
+                  </GridItem>
+                  <GridItem
+                    color={status().prehash_cached ? "$success11" : "$neutral9"}
+                  >
+                    {status().prehash_cached
+                      ? t(`tasks.copy_monitor.task.cache_hit`)
+                      : t(`tasks.copy_monitor.task.cache_miss`)}
+                  </GridItem>
+                  <GridItem
+                    color="$neutral9"
+                    textAlign="right"
+                    css={{ whiteSpace: "nowrap" }}
+                  >
+                    {t(`tasks.copy_monitor.task.upload_parts`)}
+                  </GridItem>
+                  <GridItem color="$neutral9">
+                    {(status().total_parts ?? 0) > 0
+                      ? t(`tasks.copy_monitor.task.parts`, {
+                          current: status().current_part ?? 0,
+                          total: status().total_parts ?? 0,
+                        })
+                      : "-"}
+                  </GridItem>
+                  <GridItem
+                    color="$neutral9"
+                    textAlign="right"
+                    css={{ whiteSpace: "nowrap" }}
+                  >
+                    {t(`tasks.copy_monitor.task.retry_count`)}
+                  </GridItem>
+                  <GridItem
+                    color={copyShowRetry(status()) ? "$warning11" : "$neutral9"}
+                  >
+                    {copyRetryText(t, status())}
+                  </GridItem>
+                  <GridItem
+                    color="$neutral9"
+                    textAlign="right"
+                    css={{ whiteSpace: "nowrap" }}
+                  >
+                    {t(`tasks.copy_monitor.task.progress_two_stage`)}
+                  </GridItem>
+                  <GridItem>
+                    <CopyDetailProgress
+                      status={status()}
+                      fallback={props.progress}
+                    />
+                  </GridItem>
+                </>
+              )}
+            </Show>
             <GridItem
               color="$neutral9"
               textAlign="right"
@@ -327,8 +655,10 @@ export const Task = (props: TaskAttribute & TasksProps & TaskLocalSetter) => {
             >
               {t(`tasks.attr.status`)}
             </GridItem>
-            <GridItem color="$neutral9">{props.status}</GridItem>
-            <Show when={props.error}>
+            <GridItem color="$neutral9">
+              {copy()?.status || props.status}
+            </GridItem>
+            <Show when={copy() ? copy()!.error : props.error}>
               <GridItem
                 color="$danger9"
                 textAlign="right"
@@ -336,7 +666,9 @@ export const Task = (props: TaskAttribute & TasksProps & TaskLocalSetter) => {
               >
                 {t(`tasks.attr.err`)}
               </GridItem>
-              <GridItem color="$danger9">{props.error}</GridItem>
+              <GridItem color="$danger9">
+                {copy() ? copy()!.error : props.error}
+              </GridItem>
             </Show>
           </Grid>
           <Divider />

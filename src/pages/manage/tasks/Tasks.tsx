@@ -10,6 +10,7 @@ import {
   VStack,
 } from "@hope-ui/solid"
 import {
+  Accessor,
   batch,
   createEffect,
   createMemo,
@@ -21,9 +22,17 @@ import {
 } from "solid-js"
 import { Paginator } from "~/components"
 import { useFetch, useT } from "~/hooks"
-import { PEmptyResp, PResp, TaskInfo } from "~/types"
+import {
+  CopyStatusResponse,
+  CopyTaskStatus,
+  PEmptyResp,
+  PResp,
+  Resp,
+  TaskInfo,
+} from "~/types"
 import { handleResp, notify, r } from "~/utils"
 import { TaskCol, cols, Task, TaskOrderBy, TaskLocal } from "./Task"
+import { CopyMonitorPanel } from "./CopyMonitor"
 import { me } from "~/store"
 
 export interface TaskNameAnalyzer {
@@ -37,6 +46,7 @@ export interface TasksProps {
   done: string
   nameAnalyzer: TaskNameAnalyzer
   canRetry?: boolean
+  copyStatusMap?: Accessor<Record<string, CopyTaskStatus>>
 }
 
 export interface TaskViewAttribute {
@@ -424,7 +434,12 @@ export const Tasks = (props: TasksProps) => {
           </Flex>
         </HStack>
         {curTasks().map((task) => (
-          <Task {...task} {...props} setLocal={getLocalSetter(task.id)} />
+          <Task
+            {...task}
+            {...props}
+            copyStatus={props.copyStatusMap?.()[task.id]}
+            setLocal={getLocalSetter(task.id)}
+          />
         ))}
       </VStack>
       <Paginator
@@ -444,9 +459,93 @@ export const TypeTasks = (props: {
   canRetry?: boolean
 }) => {
   const t = useT()
+  const isCopy = () => props.type === "copy"
+  const canMonitor = () => isCopy() && me().role === 2
+  const [copyStatus, setCopyStatus] = createSignal<CopyStatusResponse>()
+  const [copyStatusError, setCopyStatusError] = createSignal("")
+  const [copyStatusLoading, setCopyStatusLoading] = createSignal(false)
+  const copyStatusMap = createMemo(() => {
+    const map: Record<string, CopyTaskStatus> = {}
+    for (const item of copyStatus()?.copy_tasks ?? []) {
+      map[item.id] = item
+    }
+    return map
+  })
+  let statusInFlight = false
+  let statusDisposed = false
+  const refreshCopyStatus = async (manual = false) => {
+    if (!canMonitor() || statusInFlight) return
+    statusInFlight = true
+    if (manual || !copyStatus()) setCopyStatusLoading(true)
+    try {
+      const resp: Resp<CopyStatusResponse> = await r.get("/task/copy/status")
+      if (statusDisposed) return
+      if (resp.code === 200 && resp.data) {
+        setCopyStatus(resp.data)
+        setCopyStatusError("")
+      } else if (resp.code === 403) {
+        // Non-admin users cannot read the queue monitor; keep the list usable.
+        setCopyStatus(undefined)
+        setCopyStatusError("")
+      } else {
+        setCopyStatusError(resp.message || "request failed")
+      }
+    } catch (e: any) {
+      if (!statusDisposed) {
+        setCopyStatusError(e?.message || "request failed")
+      }
+    } finally {
+      if (!statusDisposed) setCopyStatusLoading(false)
+      statusInFlight = false
+    }
+  }
+  createEffect(() => {
+    if (!canMonitor()) {
+      setCopyStatus(undefined)
+      setCopyStatusError("")
+      return
+    }
+    statusDisposed = false
+    let interval: number | undefined
+    const start = () => {
+      if (interval !== undefined) return
+      refreshCopyStatus()
+      interval = window.setInterval(() => {
+        if (!document.hidden) {
+          refreshCopyStatus()
+        }
+      }, 3000)
+    }
+    const stop = () => {
+      if (interval !== undefined) {
+        window.clearInterval(interval)
+        interval = undefined
+      }
+    }
+    const onVisibility = () => {
+      if (!document.hidden) {
+        refreshCopyStatus()
+      }
+    }
+    start()
+    document.addEventListener("visibilitychange", onVisibility)
+    onCleanup(() => {
+      statusDisposed = true
+      stop()
+      document.removeEventListener("visibilitychange", onVisibility)
+    })
+  })
   return (
     <VStack w="$full" alignItems="start" spacing="$4">
       <Heading size="xl">{t(`tasks.${props.type}`)}</Heading>
+      <Show when={canMonitor()}>
+        <CopyMonitorPanel
+          status={copyStatus()}
+          loading={copyStatusLoading()}
+          error={copyStatusError()}
+          onRefresh={() => refreshCopyStatus(true)}
+        />
+      </Show>
       <VStack w="$full" spacing="$2">
         <For each={["undone", "done"]}>
           {(done) => (
@@ -455,6 +554,7 @@ export const TypeTasks = (props: {
               done={done}
               canRetry={props.canRetry}
               nameAnalyzer={props.nameAnalyzer}
+              copyStatusMap={isCopy() ? copyStatusMap : undefined}
             />
           )}
         </For>
